@@ -1,0 +1,310 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
+#define MAX_ELEMENTOS 100
+#define MAX_NOMBRE 20
+
+typedef struct {
+    char nombre[MAX_NOMBRE];
+    int cantidad;
+} Elemento;
+
+/* ---------- Temporizador de alta resolución (microsegundos) ---------- */
+double tiempoActualUs(void) {
+#ifdef _WIN32
+    LARGE_INTEGER frecuencia, contador;
+    QueryPerformanceFrequency(&frecuencia);
+    QueryPerformanceCounter(&contador);
+    return (double)contador.QuadPart * 1000000.0 / (double)frecuencia.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000000.0 + ts.tv_nsec / 1000.0;
+#endif
+}
+
+/* ---------- 1a. Contar con búsqueda LINEAL (sin orden) ---------- */
+int busquedaLinealNombre(const Elemento inventario[], int tamano, const char *nombre) {
+    for (int i = 0; i < tamano; i++) {
+        if (strcmp(inventario[i].nombre, nombre) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int contarConLineal(char crudos[][MAX_NOMBRE], int n, Elemento inventario[]) {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        int pos = busquedaLinealNombre(inventario, total, crudos[i]);
+        if (pos != -1) {
+            inventario[pos].cantidad++;
+        } else {
+            strcpy(inventario[total].nombre, crudos[i]);
+            inventario[total].cantidad = 1;
+            total++;
+        }
+    }
+    return total;
+}
+
+/* ---------- 1b. Contar con búsqueda BINARIA ----------
+   La búsqueda binaria necesita el arreglo ordenado, así que el inventario
+   se mantiene en orden alfabético: si el nombre no existe, se inserta en
+   la posición que le corresponde. */
+int busquedaBinariaNombre(const Elemento inventario[], int tamano,
+                          const char *nombre, int *posInsercion) {
+    int bajo = 0;
+    int alto = tamano - 1;
+
+    while (bajo <= alto) {
+        int medio = bajo + (alto - bajo) / 2;
+        int cmp = strcmp(inventario[medio].nombre, nombre);
+
+        if (cmp == 0) {
+            return medio;
+        }
+        if (cmp < 0) {
+            bajo = medio + 1;
+        } else {
+            alto = medio - 1;
+        }
+    }
+
+    *posInsercion = bajo; // Donde debería ir si no se encontró
+    return -1;
+}
+
+int contarConBinaria(char crudos[][MAX_NOMBRE], int n, Elemento inventario[]) {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        int posInsercion = 0;
+        int pos = busquedaBinariaNombre(inventario, total, crudos[i], &posInsercion);
+        if (pos != -1) {
+            inventario[pos].cantidad++;
+        } else {
+            // Recorrer a la derecha para hacer espacio
+            for (int k = total; k > posInsercion; k--) {
+                inventario[k] = inventario[k - 1];
+            }
+            strcpy(inventario[posInsercion].nombre, crudos[i]);
+            inventario[posInsercion].cantidad = 1;
+            total++;
+        }
+    }
+    return total;
+}
+
+/* ---------- 2a. Ordenar con BURBUJA (mayor a menor cantidad) ---------- */
+void ordenamientoBurbuja(Elemento arreglo[], int n) {
+    for (int i = 0; i < n - 1; i++) {
+        int intercambiado = 0;
+        for (int j = 0; j < n - i - 1; j++) {
+            if (arreglo[j].cantidad < arreglo[j + 1].cantidad) {
+                Elemento temp = arreglo[j];
+                arreglo[j] = arreglo[j + 1];
+                arreglo[j + 1] = temp;
+                intercambiado = 1;
+            }
+        }
+        if (!intercambiado) break;
+    }
+}
+
+/* ---------- 2b. Ordenar con MERGE SORT (mayor a menor cantidad) ---------- */
+void merge(Elemento arr[], int izquierda, int medio, int derecha) {
+    int n1 = medio - izquierda + 1;
+    int n2 = derecha - medio;
+
+    Elemento *L = (Elemento *)malloc(n1 * sizeof(Elemento));
+    Elemento *R = (Elemento *)malloc(n2 * sizeof(Elemento));
+    if (L == NULL || R == NULL) {
+        printf("Error: No se pudo asignar memoria.\n");
+        exit(1);
+    }
+
+    for (int i = 0; i < n1; i++) L[i] = arr[izquierda + i];
+    for (int j = 0; j < n2; j++) R[j] = arr[medio + 1 + j];
+
+    int i = 0, j = 0, k = izquierda;
+    while (i < n1 && j < n2) {
+        // '>=' para orden descendente y estable
+        if (L[i].cantidad >= R[j].cantidad) {
+            arr[k++] = L[i++];
+        } else {
+            arr[k++] = R[j++];
+        }
+    }
+    while (i < n1) arr[k++] = L[i++];
+    while (j < n2) arr[k++] = R[j++];
+
+    free(L);
+    free(R);
+}
+
+void mergeSort(Elemento arr[], int izquierda, int derecha) {
+    if (izquierda < derecha) {
+        int medio = izquierda + (derecha - izquierda) / 2;
+        mergeSort(arr, izquierda, medio);
+        mergeSort(arr, medio + 1, derecha);
+        merge(arr, izquierda, medio, derecha);
+    }
+}
+
+/* ---------- Precarga de datos de prueba ----------
+   Llena 'crudos' con 'n' nombres elegidos al azar de un catálogo.
+   La semilla es fija para que cada ejecución use los mismos datos
+   y los tiempos se puedan comparar entre corridas. */
+int precargarDatos(char crudos[][MAX_NOMBRE], int n) {
+    const char *catalogo[] = {
+        "perla de ender", "pico", "tierra", "piedra", "madera",
+        "carbon", "hierro", "oro", "diamante", "esmeralda",
+        "redstone", "lapislazuli", "arena", "vidrio", "antorcha",
+        "espada", "pala", "hacha", "manzana", "pan",
+        "flecha", "arco", "cuerda", "polvora", "hueso"
+    };
+    int tamCatalogo = sizeof(catalogo) / sizeof(catalogo[0]);
+
+    srand(12345);
+    for (int i = 0; i < n; i++) {
+        strcpy(crudos[i], catalogo[rand() % tamCatalogo]);
+    }
+    return n;
+}
+
+/* ---------- Programa principal ---------- */
+int main(void) {
+    char elementos_crudos[MAX_ELEMENTOS][MAX_NOMBRE];
+    Elemento invLineal[MAX_ELEMENTOS];
+    Elemento invBinaria[MAX_ELEMENTOS];
+    Elemento invBurbuja[MAX_ELEMENTOS];
+    Elemento invMerge[MAX_ELEMENTOS];
+    int cantidad_elementos;
+    double inicio;
+
+    int opcion;
+    printf("1) Precargar %d items de prueba\n", MAX_ELEMENTOS);
+    printf("2) Ingresar items manualmente\n");
+    printf("Opcion: ");
+    if (scanf("%d", &opcion) != 1 || (opcion != 1 && opcion != 2)) {
+        printf("Opcion invalida.\n");
+        return 1;
+    }
+
+    if (opcion == 1) {
+        cantidad_elementos = precargarDatos(elementos_crudos, MAX_ELEMENTOS);
+        printf("Se precargaron %d items.\n", cantidad_elementos);
+    } else {
+        // Pedir los datos al usuario
+        printf("Ingrese la cantidad de elementos: ");
+        if (scanf("%d", &cantidad_elementos) != 1 ||
+            cantidad_elementos < 1 || cantidad_elementos > MAX_ELEMENTOS) {
+            printf("Cantidad invalida (1-%d).\n", MAX_ELEMENTOS);
+            return 1;
+        }
+
+        for (int i = 0; i < cantidad_elementos; i++) {
+            printf("Ingrese el nombre del elemento %d: ", i + 1);
+            scanf(" %19[^\n]", elementos_crudos[i]);
+
+            // Descartar lo que sobre si el nombre tenía más de 19 caracteres
+            int c;
+            while ((c = getchar()) != '\n' && c != EOF);
+        }
+    }
+
+    // 1a. Contar con búsqueda lineal
+    inicio = tiempoActualUs();
+    int totalLineal = contarConLineal(elementos_crudos, cantidad_elementos, invLineal);
+    double tLineal = tiempoActualUs() - inicio;
+
+    // 1b. Contar con búsqueda binaria
+    inicio = tiempoActualUs();
+    int totalBinaria = contarConBinaria(elementos_crudos, cantidad_elementos, invBinaria);
+    double tBinaria = tiempoActualUs() - inicio;
+
+    // Copias del mismo inventario para que ambos ordenamientos partan igual
+    memcpy(invBurbuja, invLineal, totalLineal * sizeof(Elemento));
+    memcpy(invMerge, invLineal, totalLineal * sizeof(Elemento));
+
+    // 2a. Ordenar con burbuja
+    inicio = tiempoActualUs();
+    ordenamientoBurbuja(invBurbuja, totalLineal);
+    double tBurbuja = tiempoActualUs() - inicio;
+
+    // 2b. Ordenar con merge sort
+    inicio = tiempoActualUs();
+    mergeSort(invMerge, 0, totalLineal - 1);
+    double tMerge = tiempoActualUs() - inicio;
+
+    // Output normal
+    printf("\nConteo sin ordenar (busqueda lineal):\n");
+    for (int i = 0; i < totalLineal; i++) {
+        printf("  %-20s %d\n", invLineal[i].nombre, invLineal[i].cantidad);
+    }
+
+    printf("\nConteo con busqueda binaria (orden alfabetico):\n");
+    for (int i = 0; i < totalBinaria; i++) {
+        printf("  %-20s %d\n", invBinaria[i].nombre, invBinaria[i].cantidad);
+    }
+
+    printf("\nInventario ordenado de mayor a menor:\n");
+    for (int i = 0; i < totalLineal; i++) {
+        printf("  %-20s %d\n", invMerge[i].nombre, invMerge[i].cantidad);
+    }
+
+    // Búsqueda de un elemento elegido por el usuario
+    char buscado[MAX_NOMBRE];
+    printf("\nIngrese el nombre del elemento a buscar: ");
+    scanf(" %19[^\n]", buscado);
+    int c;
+    while ((c = getchar()) != '\n' && c != EOF);
+
+    // Una sola búsqueda tarda menos de 1 us, así que se repite muchas
+    // veces y se saca el promedio para que el tiempo sea medible.
+    const int REPETICIONES = 100000;
+    volatile int resultado; // volatile: evita que el compilador quite el ciclo
+    int posLineal, posBinaria, posInsercion;
+
+    inicio = tiempoActualUs();
+    for (int r = 0; r < REPETICIONES; r++) {
+        resultado = busquedaLinealNombre(invLineal, totalLineal, buscado);
+    }
+    double tBuscarLineal = (tiempoActualUs() - inicio) / REPETICIONES;
+    posLineal = resultado;
+
+    inicio = tiempoActualUs();
+    for (int r = 0; r < REPETICIONES; r++) {
+        resultado = busquedaBinariaNombre(invBinaria, totalBinaria, buscado, &posInsercion);
+    }
+    double tBuscarBinaria = (tiempoActualUs() - inicio) / REPETICIONES;
+    posBinaria = resultado;
+
+    if (posLineal != -1) {
+        printf("\"%s\" encontrado: cantidad = %d\n", buscado, invLineal[posLineal].cantidad);
+        printf("  Lineal:  posicion %d (inventario sin ordenar)\n", posLineal);
+        printf("  Binaria: posicion %d (inventario en orden alfabetico)\n", posBinaria);
+    } else {
+        printf("\"%s\" no esta en el inventario.\n", buscado);
+    }
+
+    // Estadísticas de tiempo
+    printf("\n========== Estadisticas de tiempo ==========\n");
+    printf("Conteo con lineal:   %10.2f us\n", tLineal);
+    printf("Conteo con binaria:  %10.2f us\n", tBinaria);
+    printf("Burbuja:             %10.2f us\n", tBurbuja);
+    printf("Merge sort:          %10.2f us\n", tMerge);
+    printf("Buscar con lineal:   %10.4f us (promedio de %d)\n", tBuscarLineal, REPETICIONES);
+    printf("Buscar con binaria:  %10.4f us (promedio de %d)\n", tBuscarBinaria, REPETICIONES);
+    printf("============================================\n");
+    printf("(us = microsegundos)\n");
+
+    return 0;
+}
